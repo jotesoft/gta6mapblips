@@ -1,0 +1,88 @@
+name: Build GTA6MapBlips for VISE + Vodka (populated POIs)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python for POI data generation
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Test POI converter before downloading live data
+        shell: pwsh
+        run: python tests/test_generator.py
+
+      - name: Download and generate the populated POI database
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dataDir = Join-Path $env:RUNNER_TEMP 'open-gta6-map-data'
+          New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
+          $base = 'https://gta6.fbritoferreira.com/data'
+          Invoke-WebRequest -Uri "$base/locations.json" -OutFile (Join-Path $dataDir 'locations.json')
+          Invoke-WebRequest -Uri "$base/places.json" -OutFile (Join-Path $dataDir 'places.json')
+          Invoke-WebRequest -Uri "$base/categories.json" -OutFile (Join-Path $dataDir 'categories.json')
+          foreach ($file in @('locations.json', 'places.json', 'categories.json')) {
+            $path = Join-Path $dataDir $file
+            if (-not (Test-Path $path) -or (Get-Item $path).Length -lt 20) { throw "Downloaded data file is missing or suspiciously small: $file" }
+          }
+          python tools/generate_openmap_pois.py `
+            --locations (Join-Path $dataDir 'locations.json') `
+            --places (Join-Path $dataDir 'places.json') `
+            --categories (Join-Path $dataDir 'categories.json') `
+            --output (Join-Path $env:GITHUB_WORKSPACE 'build-data\poi.txt') `
+            --min-count 500
+          if ($LASTEXITCODE -ne 0) { throw 'POI data generation failed; refusing to produce an empty or partial plugin package.' }
+          $poiLines = (Get-Content (Join-Path $env:GITHUB_WORKSPACE 'build-data\poi.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }).Count
+          if ($poiLines -lt 500) { throw "POI database contains only $poiLines rows; build stopped." }
+          "POI_COUNT=$poiLines" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Configure x64 Release build
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Compile plugin
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Stage populated VISE install package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $plugin = Join-Path $env:GITHUB_WORKSPACE 'build\out\Release\GTA6MapBlips.asi'
+          if (-not (Test-Path $plugin)) {
+            $plugin = Join-Path $env:GITHUB_WORKSPACE 'build\out\GTA6MapBlips.asi'
+          }
+          if (-not (Test-Path $plugin)) { throw "Build output not found. Checked build\out\Release and build\out." }
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'artifact'
+          $plugins = Join-Path $stage 'plugins'
+          $data = Join-Path $plugins 'GTA6MapBlips'
+          New-Item -ItemType Directory -Path $data -Force | Out-Null
+          Copy-Item $plugin (Join-Path $plugins 'GTA6MapBlips.asi')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'build-data\poi.txt') (Join-Path $data 'poi.txt')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL.txt') (Join-Path $stage 'INSTALL.txt')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'ATTRIBUTION.txt') (Join-Path $stage 'ATTRIBUTION.txt')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'README.md') (Join-Path $stage 'README.txt')
+          "POI records included: $env:POI_COUNT" | Out-File -FilePath (Join-Path $stage 'POI_COUNT.txt') -Encoding utf8
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'GTA6MapBlips-VISE-Vodka-Install.zip') -Force
+          Get-ChildItem -Path $stage -Recurse | Select-Object FullName,Length
+
+      - name: Upload ready-to-copy plugin package
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTA6MapBlips-VISE-Vodka-Install
+          path: GTA6MapBlips-VISE-Vodka-Install.zip
+          if-no-files-found: error
+          retention-days: 30
