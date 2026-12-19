@@ -1,19 +1,16 @@
-GTA6MapBlips POI dataset attribution
+Map data source: GTA6Help, https://gta6help.com/map/data/
+Location coordinate source: GTAVIMap by jeanropke,
+https://jeanropke.github.io/GTAVIMap/
 
-Map data from Open GTA 6 Map (fbritoferreira)
-https://github.com/fbritoferreira/gta6
-https://gta6.fbritoferreira.com/
+This build filters to records where source=gtavimap and
+verification=game_files. The published dataset documents these positions as
+GTA VI game metres taken from game files through GTAVIMap. Coordinates are
+used directly without conversion. Names, categories and locations remain
+subject to the source's terms and the rights of the game's owners.
 
-Licence: Creative Commons Attribution 4.0 International (CC BY 4.0)
-https://creativecommons.org/licenses/by/4.0/
+GTA6Help's CC BY 4.0 licence covers its own metadata and fields, not the
+GTAVIMap rows. Please preserve the attribution above and consult the current
+source terms before redistributing modified datasets.
 
-Changes made by GTA6MapBlips: combined the published locations.json and
-places.json datasets, omitted duplicates according to the source map's
-published merge rules, converted the source 1024-unit map coordinates into
-GTA VI world metres using the conversion documented by the source project,
-and assigned zero altitude because the source locations are 2-D map points.
-
-This is not an official Rockstar dataset and is not a direct export of
-gta6map.io. GTA6MAP.IO does not publish an equivalent open POI coordinate
-export in its public page. This package uses the independently published
-Open GTA 6 Map dataset under CC BY 4.0 instead.
+The game, its names, maps, visuals and related intellectual property belong
+to Rockstar Games and Take-Two Interactive. This fan project is unaffiliated.

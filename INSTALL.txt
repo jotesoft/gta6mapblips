@@ -1,40 +1,30 @@
-GTA6MapBlips — VISE + VODKA crash-fix install
+GTA6MapBlips — VISE + VODKA direct-coordinate green-pin build
 
 REQUIREMENTS
-- VISE 0.7.1 Windows x64 or newer, installed into your VODKA runner.
-- Its bundled ViceHook compatibility bridge must be active (API 0.10.1 or newer),
-  with the `getLayerName` and `gameStoryKnown` exports.
-- GTA VI runner build 1.0.2.1 (the ViceHook map-marker API target).
+- VISE installed/enabled in the VODKA runner.
+- VISE's bundled ViceHook compatibility bridge with mapMarkerAdd support
+  (ViceHook API 0.10.0+).
+- Supported GTA VI build: 1.0.2.1 / PE timestamp 1794606036.
 
 INSTALL
 1. Close GTA VI and VODKA.
-2. Extract this ZIP into the VISE installation root, preserving folders.
-   Merge the included 'plugins' folder with the existing VISE 'plugins' folder.
-3. The final paths must be:
+2. Extract the GitHub Actions artifact ZIP into the VISE root; merge `plugins`.
+3. Confirm:
    <VISE root>\plugins\GTA6MapBlips.asi
    <VISE root>\plugins\GTA6MapBlips\poi.txt
-4. Start GTA VI through VODKA with VISE enabled and enter Story Mode.
-5. Wait for the startup notification. The plugin requires VISE's Story Mode readiness signal, then adds at most one marker per frame.
+4. Launch VODKA with VISE enabled and enter Story Mode.
+5. Wait for the plugin's loaded/nearest-POI notification.
 
-HOTKEYS
-K = hide/show the current nearby POI set
-L = remove and reload the complete POI database
+CONTROLS
+K = hide/show the nearby green pin set
+L = remove markers and reload poi.txt
 
-NOTES
-- This build dynamically resolves the ViceHook exports already provided by
-  VISE. It does not need modsdk or a separate ViceHook SDK installed.
-- The map data is sourced from Open GTA 6 Map under CC BY 4.0; see
-  ATTRIBUTION.txt. It is not an exact gta6map.io export.
-- This crash-fix candidate uses the documented 16-byte ViceHook Vector3
-  payload for `mapMarkerAdd`, preserves two-cell GTA VI Entity values for
-  native calls, limits active markers to 32, and creates only one marker per
-  frame. The previous build attempted to create the entire POI set during
-  startup.
-- POIs are 2-D map positions and are loaded with Z=0 because the source has
-  no altitude field. The game marker API supports map/minimap marker points.
-- Points use the game marker API’s standard visible style families (friendly,
-  objective, safehouse). No optional colour/scale API is required.
-- K/L are claimed while held so the game does not also receive those keys.
-- VISE freecam may also use K/L; avoid these hotkeys while freecam is active.
-- If the game reports rejected markers, check ViceHook.log / VISE log.
-- This project is community-made, for offline Story Mode only. Back up saves.
+IMPORTANT
+- This build uses direct game-world X/Y values in metres from GTAVIMap rows
+  distributed by GTA6Help. It does NOT convert 1024-unit community-map values.
+- Only source=gtavimap and verification=game_files records are included.
+- The plugin keeps the nearest 32 POIs active, adds one per frame, and refreshes
+  after meaningful movement. All icons use the green waypoint-pin style.
+- VISE freecam may use K/L too; avoid these keys while freecam is active.
+- Keep the previous crash-fix ASI disabled. Do not install both copies.
+- No live-game validation is claimed until you test this build in Story Mode.

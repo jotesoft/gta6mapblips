@@ -1,4 +1,4 @@
-name: Build GTA6MapBlips for VISE + Vodka (ABI crash-fix)
+name: Build GTA6MapBlips for VISE + Vodka (game-coordinate pin fix)
 
 on:
   workflow_dispatch:
@@ -20,35 +20,30 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Test POI converter and plugin crash guardrails
+      - name: Test direct game-coordinate POI converter and plugin guardrails
         shell: pwsh
         run: |
           python tests/test_generator.py
           python tests/test_source_guardrails.py
 
-      - name: Download and generate the populated POI database
+      - name: Download direct GTA VI game-coordinate POI data
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $dataDir = Join-Path $env:RUNNER_TEMP 'open-gta6-map-data'
+          $dataDir = Join-Path $env:RUNNER_TEMP 'gta6help-data'
           New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
-          $base = 'https://gta6.fbritoferreira.com/data'
-          Invoke-WebRequest -Uri "$base/locations.json" -OutFile (Join-Path $dataDir 'locations.json')
-          Invoke-WebRequest -Uri "$base/places.json" -OutFile (Join-Path $dataDir 'places.json')
-          Invoke-WebRequest -Uri "$base/categories.json" -OutFile (Join-Path $dataDir 'categories.json')
-          foreach ($file in @('locations.json', 'places.json', 'categories.json')) {
-            $path = Join-Path $dataDir $file
-            if (-not (Test-Path $path) -or (Get-Item $path).Length -lt 20) { throw "Downloaded data file is missing or suspiciously small: $file" }
+          $places = Join-Path $dataDir 'places.csv'
+          Invoke-WebRequest -Uri 'https://gta6help.com/map/data/places.csv' -OutFile $places
+          if (-not (Test-Path $places) -or (Get-Item $places).Length -lt 100000) {
+            throw 'The GTA6Help places.csv download is missing or suspiciously small.'
           }
-          python tools/generate_openmap_pois.py `
-            --locations (Join-Path $dataDir 'locations.json') `
-            --places (Join-Path $dataDir 'places.json') `
-            --categories (Join-Path $dataDir 'categories.json') `
+          python tools/generate_gamefile_pois.py `
+            --places-csv $places `
             --output (Join-Path $env:GITHUB_WORKSPACE 'build-data\poi.txt') `
-            --min-count 500
-          if ($LASTEXITCODE -ne 0) { throw 'POI data generation failed; refusing to produce an empty or partial plugin package.' }
+            --min-count 4500
+          if ($LASTEXITCODE -ne 0) { throw 'Direct game-file POI generation failed. No install package will be produced.' }
           $poiLines = (Get-Content (Join-Path $env:GITHUB_WORKSPACE 'build-data\poi.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }).Count
-          if ($poiLines -lt 500) { throw "POI database contains only $poiLines rows; build stopped." }
+          if ($poiLines -lt 4500) { throw "POI database contains only $poiLines rows; build stopped." }
           "POI_COUNT=$poiLines" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Configure x64 Release build
@@ -83,7 +78,7 @@ jobs:
       - name: Upload ready-to-copy plugin package
         uses: actions/upload-artifact@v4
         with:
-          name: GTA6MapBlips-VISE-Vodka-ABIFIX
+          name: GTA6MapBlips-VISE-Vodka-GAMEFILE-PINS
           path: artifact/**
           if-no-files-found: error
           retention-days: 30

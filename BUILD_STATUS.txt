@@ -1,38 +1,28 @@
-GTA6MapBlips VISE/VODKA crash-fix candidate — ABI correction revision
+GTA6MapBlips — VISE/VODKA direct-coordinate pin revision
 
-Changes after the user's confirmed startup crash when GTA6MapBlips was enabled:
-- Corrected the `mapMarkerAdd` by-value Vector3 payload to 16 bytes (fourth
-  lane zeroed). ViceHook's Vector3 is two 64-bit VM cells; a 12-byte struct
-  does not match the documented payload and is a plausible source of an ABI
-  fault. This is a suspected root cause, not an in-game-confirmed diagnosis.
-- Restored correct GTA VI entity marshalling: Entity/Ped is a 16-byte
-  reference, so PLAYER_PED_ID result cells 0 and 1 are both passed to
-  GET_ENTITY_COORDS, followed by the alive boolean.
-- Requires the VISE-compatible ViceHook 0.10.1 bridge and the gameStoryKnown
-  readiness export. If readiness cannot be verified, the plugin remains inert.
-- Added fail-closed checks for GTA VI build timestamp 1794606036 and required
-  native availability before any world calls.
-- Waits for Story Mode readiness and an additional 12-second startup grace
-  period before reading player coordinates or adding markers.
-- Keyboard callback registration is performed from the script fiber, not
-  during DllMain. Missing bridge exports leave the plugin inert instead of
-  returning DLL initialization failure.
-- Uses VISE/ViceHook mapMarkerAdd/mapMarkerRemove and their built-in marker
-  styles. Does not issue a separate sprite native call.
-- Keeps only 32 nearest markers active, creates one marker per frame, removes
-  in small batches, and refreshes after meaningful player movement.
+Changes:
+- Replaced the previous blue friendly and pink objective dot styles with
+  ViceHook style 0 (VH_MARKER_WAYPOINT), documented as a green pin.
+- Replaced Open GTA 6 Map 1024-unit coordinates with direct GTA VI world
+  metre coordinates from GTA6Help places.csv, filtering only source=gtavimap
+  and verification=game_files.
+- Removed all map-coordinate scaling and Y-axis inversion from the POI data
+  generator. X/Y are copied directly into the plugin's world-coordinate fields.
+- Added diagnostics for player XY, nearest POI name/XY/distance and each
+  successful marker ID with its source coordinates.
+- Retained conservative 32-marker limit and one marker creation per frame.
 
-Locally checked in this workspace:
-- C++17 syntax-only compilation against Win32 API stubs.
-- POI converter fixture tests.
-- Source guardrails for 16-byte Vector3 and Entity marshalling, version and
-  readiness checks, bounded marker creation, and callback registration.
-- GitHub Actions workflow source / artifact paths.
+Local tests:
+- Generator fixture preserves X/Y exactly and rejects non-game-file rows.
+- C++ source guardrails check the 16-byte Vector3 ABI, two-cell Entity ABI,
+  style-zero waypoint pin, and logging.
+- Workflow uses hosted Windows build and the published GTA6Help CSV endpoint.
 
-Not verified here:
-- No Windows .asi binary has been produced in this Linux environment.
-- No live GTA VI / VODKA / VISE in-game session is available for validation.
-- This is a targeted crash-fix candidate, not a confirmed fix. The crash log
-  names the game's larp-image module but does not contain a plugin stack trace.
-- POIs come from Open GTA 6 Map under CC BY 4.0, not an exact gta6map.io
-  export. Source coordinates are 2-D and loaded with Z=0.
+Not verified:
+- No live GTA VI/VODKA/VISE test performed in this environment.
+- No Windows .asi binary built in this environment. GitHub Actions performs
+  the Windows build.
+- Coordinates marked game_files originate from game files through GTAVIMap,
+  but GTA6Help explicitly says its team has not personally walked every point
+  in a final in-game session. Some POIs may still be inaccurate or unavailable.
+- This is not an exact gta6map.io export.

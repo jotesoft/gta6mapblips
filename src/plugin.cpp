@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sstream>
+#include <iomanip>
 #include <utility>
 #include <vector>
 
@@ -36,9 +38,10 @@ constexpr ULONGLONG kStartupGraceMs = 12000;
 constexpr uint32_t kRequiredHookVersion = 0x000A01u; // VISE's current 0.10.1 bridge
 constexpr uint32_t kExpectedGameVersion = 1794606036u; // Xbox Series 1.0.2.1 executable timestamp
 
-constexpr uint32_t kMarkerFriendly  = 0xFAAB68A9u;
-constexpr uint32_t kMarkerObjective = 0x1857A152u;
-constexpr uint32_t kMarkerSafehouse = 0xFA79D23Fu;
+// ViceHook documents style 0 as VH_MARKER_WAYPOINT: a visible green map pin.
+// Friendly/objective styles are only small blue/pink dots, which caused the
+// confusing appearance in the previous build.
+constexpr uint32_t kMarkerWaypoint = 0u;
 
 // GTA VI 1.0.2.1 native IDs (64-bit handler IDs, not GTA V name hashes).
 constexpr uint64_t kNativePlayerPedId = 0x6471F11FF69D8A77ULL;
@@ -301,19 +304,9 @@ bool loadPoiFile() {
     return true;
 }
 
-uint32_t markerStyleFor(const Poi& poi) {
-    const std::string key = lower(poi.category + " " + poi.name);
-    if (key.find("safehouse") != std::string::npos || key.find("safe house") != std::string::npos ||
-        key.find("hideout") != std::string::npos || key.find("property") != std::string::npos ||
-        key.find("home") != std::string::npos || key.find("apartment") != std::string::npos)
-        return kMarkerSafehouse;
-    if (key.find("collect") != std::string::npos || key.find("stunt") != std::string::npos ||
-        key.find("jump") != std::string::npos || key.find("challenge") != std::string::npos ||
-        key.find("activity") != std::string::npos || key.find("mission") != std::string::npos ||
-        key.find("crime") != std::string::npos || key.find("loot") != std::string::npos ||
-        key.find("safe") != std::string::npos || key.find("card") != std::string::npos)
-        return kMarkerObjective;
-    return kMarkerFriendly;
+uint32_t markerStyleFor(const Poi&) {
+    // Style 0 is VH_MARKER_WAYPOINT (green pin), not the blue/pink dot styles.
+    return kMarkerWaypoint;
 }
 
 float floatFromCell(uint32_t bits) {
@@ -352,7 +345,14 @@ int addMarker(const Poi& poi) {
     // mapMarkerAdd's documented style selects an already-tested visible marker
     // family. Avoid a second direct blip native call in this compatibility build.
     const Vector3 position{poi.x, poi.y, poi.z, 0.0f};
-    return g_api.mapMarkerAdd(position, markerStyleFor(poi));
+    const int markerId = g_api.mapMarkerAdd(position, markerStyleFor(poi));
+    if (markerId > 0 && g_api.logLine) {
+        std::ostringstream line;
+        line << "[GTA6MapBlips] pin id=" << markerId << " name=" << poi.name
+             << " category=" << poi.category << " world_xy=" << poi.x << "," << poi.y;
+        g_api.logLine(line.str().c_str());
+    }
+    return markerId;
 }
 
 void buildNearestSet(const Vector3& playerPosition) {
@@ -379,7 +379,19 @@ void buildNearestSet(const Vector3& playerPosition) {
     g_haveLastPlayerPosition = true;
     g_lastRefreshMs = GetTickCount64();
     g_waitingForWorld = false;
-    notify("Nearby POIs selected: " + std::to_string(count) + " of " + std::to_string(g_pois.size()) + ".");
+    std::ostringstream summary;
+    summary << "Selected " << count << " game-coordinate POIs from " << g_pois.size()
+            << ". Player XY=" << std::fixed << std::setprecision(1)
+            << playerPosition.x << "," << playerPosition.y;
+    if (!g_activeIndices.empty()) {
+        const Poi& nearest = g_pois[g_activeIndices.front()];
+        const float dx = nearest.x - playerPosition.x;
+        const float dy = nearest.y - playerPosition.y;
+        summary << ". Nearest: " << nearest.name << " [" << nearest.x << "," << nearest.y
+                << "] at " << std::sqrt(dx * dx + dy * dy) << "m";
+    }
+    summary << ". Using green waypoint pins.";
+    notify(summary.str());
 }
 
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {

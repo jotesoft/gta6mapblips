@@ -1,5 +1,4 @@
-# EXAMPLE ONLY — DO NOT INSTALL THIS FILE AS THE RUNTIME DATABASE.
-# The GitHub Actions workflow downloads the Open GTA 6 Map JSON datasets and
-# creates a populated poi.txt inside the GTA6MapBlips-VISE-Vodka-CRASHFIX artifact ZIP.
-# Runtime format: name|category|world_x|world_y|world_z|source_id
-# The generated POI file is licensed CC BY 4.0; see ATTRIBUTION.txt.
+# Do not use this template as the runtime database.
+# GitHub Actions downloads the published places.csv and generates build-data/poi.txt
+# with direct GTA VI game coordinates, filtering source=gtavimap and verification=game_files.
+# The install artifact contains the populated poi.txt.
