@@ -1,0 +1,67 @@
+name: Build GTA6MapBlips for VISE + Vodka
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Download and verify official ViceHook 0.19.0 SDK bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://projects.ethanaldrich.net/vicehook/releases/v0.19.0/ViceHook-0.19.0-windows-x64.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'ViceHook-0.19.0-windows-x64.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'ViceHook-0.19.0'
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          $expected = '37493d61d3ef9b5b9c15f8d40140da1c1e6bc9d5ed7d80e8d1bb5e2074a13db9'
+          if ($actual -ne $expected) { throw "ViceHook SDK bundle checksum mismatch: $actual" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $destination -Force
+          $mainHeader = Get-ChildItem -LiteralPath $destination -Filter 'main.h' -Recurse -File | Select-Object -First 1
+          if (-not $mainHeader) { throw 'The official ViceHook release did not contain SDK/inc/main.h.' }
+          $sdk = $mainHeader.Directory.Parent.FullName
+          if (-not (Test-Path (Join-Path $sdk 'lib\ViceHook.lib'))) { throw "ViceHook.lib was not found under $sdk" }
+          "VICEHOOK_SDK=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using ViceHook SDK at $sdk"
+
+      - name: Configure x64 Release build
+        shell: pwsh
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DVICEHOOK_SDK=$env:VICEHOOK_SDK"
+
+      - name: Compile plugin
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Stage VISE install package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $plugin = Join-Path $env:GITHUB_WORKSPACE 'build\Release\GTA6MapBlips.asi'
+          if (-not (Test-Path $plugin)) { throw "Build output not found: $plugin" }
+          $stage = Join-Path $env:GITHUB_WORKSPACE 'artifact'
+          $plugins = Join-Path $stage 'plugins'
+          $data = Join-Path $plugins 'GTA6MapBlips'
+          New-Item -ItemType Directory -Path $data -Force | Out-Null
+          Copy-Item $plugin (Join-Path $plugins 'GTA6MapBlips.asi')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'poi.txt') (Join-Path $data 'poi.txt')
+          Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'INSTALL.txt') (Join-Path $stage 'INSTALL.txt')
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'GTA6MapBlips-VISE-Install.zip') -Force
+          Get-ChildItem -Path $stage -Recurse | Select-Object FullName,Length
+
+      - name: Upload ready-to-copy plugin package
+        uses: actions/upload-artifact@v4
+        with:
+          name: GTA6MapBlips-VISE-Install
+          path: GTA6MapBlips-VISE-Install.zip
+          if-no-files-found: error
+          retention-days: 30

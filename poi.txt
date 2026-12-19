@@ -1,0 +1,5 @@
+# GTA6MapBlips POI data (UTF-8, one record per line)
+# Format: name|category|world_x|world_y|world_z|icon_name
+# Coordinates MUST be GTA VI world coordinates in metres, NOT web-map pixels,
+# image pixels, percentages, longitude/latitude, or tile coordinates.
+# Example structure only; no fabricated location is included in this file.
