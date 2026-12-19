@@ -10,6 +10,7 @@ using BOOL = int;
 using BYTE = unsigned char;
 using WORD = unsigned short;
 using DWORD = unsigned long;
+using ULONGLONG = unsigned long long;
 using HMODULE = void*;
 using LPVOID = void*;
 using FARPROC = void(*)();
@@ -20,3 +21,4 @@ inline DWORD GetModuleFileNameW(HMODULE, wchar_t*, DWORD) { return 0; }
 inline HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }
 inline FARPROC GetProcAddress(HMODULE, const char*) { return nullptr; }
 inline void OutputDebugStringA(const char*) {}
+inline ULONGLONG GetTickCount64() { return 0; }

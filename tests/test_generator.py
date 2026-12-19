@@ -59,7 +59,7 @@ def run() -> None:
     assert not (ROOT / "poi.txt").exists()
     workflow = (ROOT / ".github" / "workflows" / "build-vise.yml").read_text(encoding="utf-8")
     for required in ("windows-2022", "locations.json", "places.json",
-                     "generate_openmap_pois.py", "GTA6MapBlips-VISE-Vodka-Install.zip"):
+                     "generate_openmap_pois.py", "GTA6MapBlips-VISE-Vodka-ABIFIX"):
         assert required in workflow, f"Workflow missing {required}"
     print("POI converter tests passed.")
 

@@ -1,4 +1,4 @@
-name: Build GTA6MapBlips for VISE + Vodka (populated POIs)
+name: Build GTA6MapBlips for VISE + Vodka (ABI crash-fix)
 
 on:
   workflow_dispatch:
@@ -20,9 +20,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Test POI converter before downloading live data
+      - name: Test POI converter and plugin crash guardrails
         shell: pwsh
-        run: python tests/test_generator.py
+        run: |
+          python tests/test_generator.py
+          python tests/test_source_guardrails.py
 
       - name: Download and generate the populated POI database
         shell: pwsh
@@ -76,13 +78,12 @@ jobs:
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'ATTRIBUTION.txt') (Join-Path $stage 'ATTRIBUTION.txt')
           Copy-Item (Join-Path $env:GITHUB_WORKSPACE 'README.md') (Join-Path $stage 'README.txt')
           "POI records included: $env:POI_COUNT" | Out-File -FilePath (Join-Path $stage 'POI_COUNT.txt') -Encoding utf8
-          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE 'GTA6MapBlips-VISE-Vodka-Install.zip') -Force
           Get-ChildItem -Path $stage -Recurse | Select-Object FullName,Length
 
       - name: Upload ready-to-copy plugin package
         uses: actions/upload-artifact@v4
         with:
-          name: GTA6MapBlips-VISE-Vodka-Install
-          path: GTA6MapBlips-VISE-Vodka-Install.zip
+          name: GTA6MapBlips-VISE-Vodka-ABIFIX
+          path: artifact/**
           if-no-files-found: error
           retention-days: 30

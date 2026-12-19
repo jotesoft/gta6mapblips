@@ -1,8 +1,8 @@
-// GTA6MapBlips — VISE / ViceHook compatibility plugin for VODKA.
-// Target: GTA VI runner build 1.0.2.1.  K toggles markers; L reloads POIs.
-//
-// This build resolves the VISE-bundled ViceHook compatibility exports at
-// runtime. It does not link against, or require downloading, a separate SDK.
+// GTA6MapBlips — conservative VISE/ViceHook plugin for VODKA.
+// Loads the full POI database from disk but keeps only the 32 nearest markers
+// active at once. All native/world work is deferred until VISE/ViceHook confirms
+// the supported GTA VI build and the Story Mode script is available.
+// K toggles the current nearby set; L reloads the POI file.
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -23,15 +24,36 @@
 namespace {
 
 constexpr size_t kMaxPois = 20000;
-constexpr size_t kAddPerFrame = 8;
-constexpr size_t kRemovePerFrame = 24;
+// Kerosene's in-game marker research verified roughly 30–60 simultaneous
+// markers. Stay inside that tested range instead of creating 20,000 blips.
+constexpr size_t kMaxActiveMarkers = 32;
+constexpr size_t kAddPerFrame = 1;
+constexpr size_t kRemovePerFrame = 4;
+constexpr float kRefreshDistance = 500.0f;
+constexpr float kRefreshDistanceSq = kRefreshDistance * kRefreshDistance;
+constexpr ULONGLONG kRefreshIntervalMs = 15000;
+constexpr ULONGLONG kStartupGraceMs = 12000;
+constexpr uint32_t kRequiredHookVersion = 0x000A01u; // VISE's current 0.10.1 bridge
+constexpr uint32_t kExpectedGameVersion = 1794606036u; // Xbox Series 1.0.2.1 executable timestamp
 
-// ViceHook marker-style hashes used by the compatibility API.
 constexpr uint32_t kMarkerFriendly  = 0xFAAB68A9u;
 constexpr uint32_t kMarkerObjective = 0x1857A152u;
 constexpr uint32_t kMarkerSafehouse = 0xFA79D23Fu;
 
-struct Vector3 { float x, y, z; };
+// GTA VI 1.0.2.1 native IDs (64-bit handler IDs, not GTA V name hashes).
+constexpr uint64_t kNativePlayerPedId = 0x6471F11FF69D8A77ULL;
+constexpr uint64_t kNativeGetEntityCoords = 0x6C660BB25792A0F9ULL;
+
+// ViceHook's Vector3 occupies two 64-bit VM cells (16 bytes): x/y in
+// cell 0 and z in cell 1. Keep the unused fourth lane so mapMarkerAdd's
+// by-value ABI matches the bridge exactly.
+struct Vector3 {
+    float x;
+    float y;
+    float z;
+    float unused;
+};
+static_assert(sizeof(Vector3) == 16, "ViceHook Vector3 must occupy 16 bytes");
 using ScriptMain = void(*)();
 using KeyboardHandler = void(__cdecl*)(DWORD, WORD, BYTE, BOOL, BOOL, BOOL, BOOL);
 
@@ -42,10 +64,15 @@ struct ViceHookApi {
     using KeyboardRegister = void(__cdecl*)(KeyboardHandler);
     using KeyboardUnregister = void(__cdecl*)(KeyboardHandler);
     using BlockGameKey = void(__cdecl*)(int);
+    using NativeInit = void(__cdecl*)(uint64_t);
+    using NativePush64 = void(__cdecl*)(uint64_t);
+    using NativeCall = uint64_t*(__cdecl*)();
+    using NativeExists = BOOL(__cdecl*)(uint64_t);
+    using GetHookVersion = uint32_t(__cdecl*)();
+    using GetGameVersion = uint32_t(__cdecl*)();
+    using GameStoryKnown = BOOL(__cdecl*)();
     using MapMarkerAdd = int(__cdecl*)(Vector3, uint32_t);
     using MapMarkerRemove = BOOL(__cdecl*)(int);
-    using MapMarkerColour = BOOL(__cdecl*)(int, uint32_t);
-    using MapMarkerScale = BOOL(__cdecl*)(int, float);
     using ShowNotification = void(__cdecl*)(const char*);
     using LogLine = void(__cdecl*)(const char*);
     using GetLayerName = int(__cdecl*)(char*, int);
@@ -57,29 +84,42 @@ struct ViceHookApi {
     KeyboardRegister keyboardRegister = nullptr;
     KeyboardUnregister keyboardUnregister = nullptr;
     BlockGameKey blockGameKey = nullptr;
+    NativeInit nativeInit = nullptr;
+    NativePush64 nativePush64 = nullptr;
+    NativeCall nativeCall = nullptr;
+    NativeExists nativeExists = nullptr;
+    GetHookVersion getHookVersion = nullptr;
+    GetGameVersion getGameVersion = nullptr;
+    GameStoryKnown gameStoryKnown = nullptr;
     MapMarkerAdd mapMarkerAdd = nullptr;
     MapMarkerRemove mapMarkerRemove = nullptr;
-    MapMarkerColour mapMarkerColour = nullptr;
-    MapMarkerScale mapMarkerScale = nullptr;
     ShowNotification showNotification = nullptr;
     LogLine logLine = nullptr;
     GetLayerName getLayerName = nullptr;
 } g_api;
 
 HMODULE g_pluginModule = nullptr;
+bool g_apiResolved = false;
 std::wstring g_poiPath;
 std::atomic<bool> g_toggleRequested{false};
 std::atomic<bool> g_reloadRequested{false};
 std::atomic<bool> g_kHeld{false};
 std::atomic<bool> g_lHeld{false};
+std::atomic<bool> g_keyboardRegistered{false};
 
-// Script-fibre state only.
 bool g_visible = true;
 bool g_reloading = false;
 bool g_removePending = false;
+bool g_rebuildAfterRemove = false;
+bool g_reloadAfterRemove = false;
+bool g_waitingForWorld = true;
 size_t g_addCursor = 0;
 size_t g_removeCursor = 0;
 size_t g_markerFailures = 0;
+ULONGLONG g_lastRefreshMs = 0;
+Vector3 g_lastPlayerPosition{};
+Vector3 g_pendingPlayerPosition{};
+bool g_haveLastPlayerPosition = false;
 
 struct Poi {
     std::string name;
@@ -90,26 +130,13 @@ struct Poi {
     int markerId = 0;
 };
 std::vector<Poi> g_pois;
+std::vector<size_t> g_activeIndices;
 
 std::string lower(std::string value) {
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
         return static_cast<char>(std::tolower(c));
     });
     return value;
-}
-
-uint32_t joaat(const std::string& text) {
-    uint32_t hash = 0;
-    for (const unsigned char raw : text) {
-        const unsigned char c = static_cast<unsigned char>(std::tolower(raw));
-        hash += c;
-        hash += (hash << 10);
-        hash ^= (hash >> 6);
-    }
-    hash += (hash << 3);
-    hash ^= (hash >> 11);
-    hash += (hash << 15);
-    return hash;
 }
 
 std::string trim(const std::string& value) {
@@ -154,7 +181,6 @@ void notify(const std::string& message) {
 }
 
 bool resolveViceHookApi() {
-    // VISE loads its ViceHook compatibility bridge before scanning plugins.
     HMODULE module = GetModuleHandleW(L"ViceHook.dll");
     if (!module) return false;
     g_api.module = module;
@@ -171,13 +197,18 @@ bool resolveViceHookApi() {
     RESOLVE_REQUIRED(KeyboardRegister, keyboardRegister, "keyboardHandlerRegister");
     RESOLVE_REQUIRED(KeyboardUnregister, keyboardUnregister, "keyboardHandlerUnregister");
     RESOLVE_REQUIRED(BlockGameKey, blockGameKey, "blockGameKey");
+    RESOLVE_REQUIRED(NativeInit, nativeInit, "nativeInit");
+    RESOLVE_REQUIRED(NativePush64, nativePush64, "nativePush64");
+    RESOLVE_REQUIRED(NativeCall, nativeCall, "nativeCall");
+    RESOLVE_REQUIRED(NativeExists, nativeExists, "nativeExists");
+    RESOLVE_REQUIRED(GetHookVersion, getHookVersion, "getHookVersion");
+    RESOLVE_REQUIRED(GetGameVersion, getGameVersion, "getGameVersion");
+    RESOLVE_OPTIONAL(GameStoryKnown, gameStoryKnown, "gameStoryKnown");
     RESOLVE_REQUIRED(MapMarkerAdd, mapMarkerAdd, "mapMarkerAdd");
     RESOLVE_REQUIRED(MapMarkerRemove, mapMarkerRemove, "mapMarkerRemove");
     RESOLVE_REQUIRED(ShowNotification, showNotification, "showNotification");
     RESOLVE_REQUIRED(LogLine, logLine, "logLine");
-    RESOLVE_OPTIONAL(MapMarkerColour, mapMarkerColour, "mapMarkerColour");
-    RESOLVE_OPTIONAL(MapMarkerScale, mapMarkerScale, "mapMarkerScale");
-    RESOLVE_OPTIONAL(GetLayerName, getLayerName, "getLayerName");
+    RESOLVE_REQUIRED(GetLayerName, getLayerName, "getLayerName");
 
 #undef RESOLVE_REQUIRED
 #undef RESOLVE_OPTIONAL
@@ -197,7 +228,6 @@ std::wstring moduleDirectory(HMODULE module) {
 }
 
 bool resolvePoiPath() {
-    // VISE's root is stable even when plugins are shadow-loaded for hot reload.
     HMODULE viseCore = GetModuleHandleW(L"vise_core.dll");
     if (!viseCore) return false;
     const std::wstring root = moduleDirectory(viseCore);
@@ -207,13 +237,10 @@ bool resolvePoiPath() {
 }
 
 bool isVodkaHost() {
-    // VISE exposes this helper in its ViceHook compatibility layer. If an
-    // older bridge lacks it, VISE itself is the host gate and we proceed.
-    if (!g_api.getLayerName) return true;
     char name[256]{};
     const int length = g_api.getLayerName(name, static_cast<int>(sizeof(name)));
-    name[sizeof(name) - 1] = '\0'; // The API returns the full length; cap may truncate.
-    if (length <= 0 || name[0] == '\0') return true;
+    name[sizeof(name) - 1] = '\0';
+    if (length <= 0 || name[0] == '\0') return false;
     return lower(std::string(name)).find("vodka") != std::string::npos;
 }
 
@@ -262,13 +289,15 @@ bool loadPoiFile() {
         return false;
     }
     g_pois = std::move(loaded);
+    g_activeIndices.clear();
     g_addCursor = 0;
     g_removeCursor = 0;
     g_markerFailures = 0;
-    std::string summary = "Loaded " + std::to_string(g_pois.size()) + " POIs";
-    if (total > kMaxPois) summary += " (limited to " + std::to_string(kMaxPois) + ")";
+    std::string summary = "Loaded " + std::to_string(g_pois.size()) + " POIs; only the nearest " +
+                          std::to_string(kMaxActiveMarkers) + " are active at once";
+    if (total > kMaxPois) summary += " (database capped at " + std::to_string(kMaxPois) + ")";
     if (invalid) summary += "; skipped " + std::to_string(invalid) + " invalid rows";
-    notify(summary + ". Adding map markers in batches.");
+    notify(summary + ". Waiting for Story Mode before creating markers.");
     return true;
 }
 
@@ -278,119 +307,204 @@ uint32_t markerStyleFor(const Poi& poi) {
         key.find("hideout") != std::string::npos || key.find("property") != std::string::npos ||
         key.find("home") != std::string::npos || key.find("apartment") != std::string::npos)
         return kMarkerSafehouse;
-
     if (key.find("collect") != std::string::npos || key.find("stunt") != std::string::npos ||
         key.find("jump") != std::string::npos || key.find("challenge") != std::string::npos ||
         key.find("activity") != std::string::npos || key.find("mission") != std::string::npos ||
         key.find("crime") != std::string::npos || key.find("loot") != std::string::npos ||
         key.find("safe") != std::string::npos || key.find("card") != std::string::npos)
         return kMarkerObjective;
-
     return kMarkerFriendly;
 }
 
-uint32_t markerColourFor(const Poi& poi) {
-    const std::string key = lower(poi.category + " " + poi.name);
-    if (key.find("atm") != std::string::npos || key.find("bank") != std::string::npos ||
-        key.find("cash") != std::string::npos)
-        return joaat("COLOR_GREEN");
-    if (key.find("collect") != std::string::npos || key.find("stunt") != std::string::npos ||
-        key.find("jump") != std::string::npos || key.find("loot") != std::string::npos)
-        return joaat("COLOR_YELLOW");
-    if (key.find("vehicle") != std::string::npos || key.find("car") != std::string::npos ||
-        key.find("race") != std::string::npos || key.find("garage") != std::string::npos)
-        return joaat("COLOR_ORANGE");
-    if (key.find("safehouse") != std::string::npos || key.find("property") != std::string::npos ||
-        key.find("home") != std::string::npos)
-        return joaat("COLOR_GOLD");
-    return joaat("COLOR_LIGHT_BLUE");
+float floatFromCell(uint32_t bits) {
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+bool getPlayerPosition(Vector3& position) {
+    // GTA VI Entity/Ped values are 16-byte references, not 32-bit GTA V
+    // handles. Preserve both result cells when passing the entity argument.
+    g_api.nativeInit(kNativePlayerPedId);
+    uint64_t* pedResult = g_api.nativeCall();
+    if (!pedResult) return false;
+    const uint64_t pedLo = pedResult[0];
+    const uint64_t pedHi = pedResult[1];
+    if (pedLo == 0 && pedHi == 0) return false;
+
+    // GET_ENTITY_COORDS(Entity, alive): two cells for Entity, one for bool.
+    g_api.nativeInit(kNativeGetEntityCoords);
+    g_api.nativePush64(pedLo);
+    g_api.nativePush64(pedHi);
+    g_api.nativePush64(0); // alive = FALSE
+    uint64_t* coords = g_api.nativeCall();
+    if (!coords) return false;
+
+    // GTA VI's script VM packs Vector3 as x/y in cell 0 and z in cell 1.
+    position.x = floatFromCell(static_cast<uint32_t>(coords[0] & 0xffffffffULL));
+    position.y = floatFromCell(static_cast<uint32_t>(coords[0] >> 32));
+    position.z = floatFromCell(static_cast<uint32_t>(coords[1] & 0xffffffffULL));
+    return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z) &&
+           std::fabs(position.x) < 25000.0f && std::fabs(position.y) < 25000.0f;
 }
 
 int addMarker(const Poi& poi) {
-    const Vector3 position{poi.x, poi.y, poi.z};
-    const int markerId = g_api.mapMarkerAdd(position, markerStyleFor(poi));
-    if (markerId <= 0) return 0;
-    if (g_api.mapMarkerColour) g_api.mapMarkerColour(markerId, markerColourFor(poi));
-    if (g_api.mapMarkerScale) g_api.mapMarkerScale(markerId, 1.0f);
-    return markerId;
+    // mapMarkerAdd's documented style selects an already-tested visible marker
+    // family. Avoid a second direct blip native call in this compatibility build.
+    const Vector3 position{poi.x, poi.y, poi.z, 0.0f};
+    return g_api.mapMarkerAdd(position, markerStyleFor(poi));
+}
+
+void buildNearestSet(const Vector3& playerPosition) {
+    std::vector<std::pair<float, size_t>> distances;
+    distances.reserve(g_pois.size());
+    for (size_t i = 0; i < g_pois.size(); ++i) {
+        const float dx = g_pois[i].x - playerPosition.x;
+        const float dy = g_pois[i].y - playerPosition.y;
+        distances.emplace_back(dx * dx + dy * dy, i);
+    }
+    const size_t count = std::min(kMaxActiveMarkers, distances.size());
+    if (count < distances.size()) {
+        std::partial_sort(distances.begin(), distances.begin() + count, distances.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+    } else {
+        std::sort(distances.begin(), distances.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+    g_activeIndices.clear();
+    g_activeIndices.reserve(count);
+    for (size_t i = 0; i < count; ++i) g_activeIndices.push_back(distances[i].second);
+    g_addCursor = 0;
+    g_lastPlayerPosition = playerPosition;
+    g_haveLastPlayerPosition = true;
+    g_lastRefreshMs = GetTickCount64();
+    g_waitingForWorld = false;
+    notify("Nearby POIs selected: " + std::to_string(count) + " of " + std::to_string(g_pois.size()) + ".");
 }
 
 void onKeyboard(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
     if (key == 'K') {
         g_kHeld.store(!isUpNow, std::memory_order_relaxed);
-        if (!isUpNow) g_api.blockGameKey('K'); // Block the transition frame too.
         if (!isUpNow && !wasDownBefore) g_toggleRequested.store(true, std::memory_order_relaxed);
     } else if (key == 'L') {
         g_lHeld.store(!isUpNow, std::memory_order_relaxed);
-        if (!isUpNow) g_api.blockGameKey('L');
         if (!isUpNow && !wasDownBefore) g_reloadRequested.store(true, std::memory_order_relaxed);
     }
+}
+
+void beginRemove(bool rebuild, bool reload) {
+    g_removePending = true;
+    g_rebuildAfterRemove = rebuild;
+    g_reloadAfterRemove = reload;
+    g_removeCursor = g_activeIndices.size();
 }
 
 void removeMarkersBatch() {
     size_t budget = kRemovePerFrame;
     while (budget-- > 0 && g_removeCursor > 0) {
-        Poi& poi = g_pois[--g_removeCursor];
-        if (poi.markerId > 0) {
-            g_api.mapMarkerRemove(poi.markerId);
-            poi.markerId = 0;
+        const size_t index = g_activeIndices[--g_removeCursor];
+        if (index < g_pois.size()) {
+            Poi& poi = g_pois[index];
+            if (poi.markerId > 0) {
+                g_api.mapMarkerRemove(poi.markerId);
+                poi.markerId = 0;
+            }
         }
     }
-    if (g_removeCursor == 0) {
-        g_removePending = false;
-        if (g_reloading) {
-            g_pois.clear();
-            loadPoiFile();
-            g_visible = true;
-            g_reloading = false;
-            g_addCursor = 0;
-            notify("Reload finished. Markers are being restored.");
-        } else if (g_visible) {
-            // The player may press K again while the hide operation is still
-            // removing a large batch. Restore from the beginning afterwards.
-            g_addCursor = 0;
-        }
+    if (g_removeCursor != 0) return;
+
+    g_removePending = false;
+    if (g_reloadAfterRemove) {
+        g_reloadAfterRemove = false;
+        g_rebuildAfterRemove = false;
+        g_activeIndices.clear();
+        g_pois.clear();
+        loadPoiFile();
+        g_waitingForWorld = true;
+        g_haveLastPlayerPosition = false;
+        g_reloading = false;
+        return;
     }
+    if (g_rebuildAfterRemove) {
+        g_rebuildAfterRemove = false;
+        buildNearestSet(g_pendingPlayerPosition);
+        return;
+    }
+    if (g_visible) g_addCursor = 0;
 }
 
 void scriptMain() {
+    // Let VISE finish attaching its compatibility bridge before making any
+    // queries. This keeps all nontrivial plugin work out of the loader path.
+    g_api.scriptWait(1000);
+
+    const uint32_t hookVersion = g_api.getHookVersion();
+    if (hookVersion < kRequiredHookVersion) {
+        notify("ViceHook bridge is too old; this build requires VISE's 0.10.1 bridge. No game natives were called.");
+        for (;;) g_api.scriptWait(1000);
+    }
+
+    const uint32_t gameVersion = g_api.getGameVersion();
+    if (gameVersion != kExpectedGameVersion) {
+        notify("Unsupported GTA VI build. This plugin requires build 1.0.2.1 (1794606036); no natives were called.");
+        for (;;) g_api.scriptWait(1000);
+    }
+
     if (!isVodkaHost()) {
         notify("This build is for VODKA through VISE. Another host was detected; no POIs loaded.");
         for (;;) g_api.scriptWait(1000);
     }
-    if (!resolvePoiPath()) {
-        notify("Could not locate the VISE folder. Check the install layout.");
-    } else {
-        loadPoiFile();
+
+    // Validate required native IDs after ViceHook has started. Fail closed if
+    // the expected game-native table isn't available.
+    if (!g_api.gameStoryKnown) {
+        notify("Story readiness export is unavailable; refusing to call game natives during loading.");
+        for (;;) g_api.scriptWait(1000);
     }
 
+    if (!g_api.nativeExists(kNativePlayerPedId) || !g_api.nativeExists(kNativeGetEntityCoords)) {
+        notify("Required player-position natives are unavailable; markers remain disabled.");
+        for (;;) g_api.scriptWait(1000);
+    }
+
+    // Register hotkeys from the script fibre, not DllMain.
+    g_api.keyboardRegister(onKeyboard);
+    g_keyboardRegistered.store(true, std::memory_order_release);
+
+    if (!resolvePoiPath()) notify("Could not locate the VISE folder. Check the install layout.");
+    else loadPoiFile();
+
+    // Wait until the game's story scripts are known, then give world streaming
+    // extra time before the first position query or marker operation.
+    const ULONGLONG startupTick = GetTickCount64();
     for (;;) {
-        // ViceHook requires blockGameKey to be called every frame while a key
-        // is held; the keyboard callback only tracks transitions.
+        const bool storyReady = g_api.gameStoryKnown();
+        const bool graceElapsed = (GetTickCount64() - startupTick) >= kStartupGraceMs;
+        if (storyReady && graceElapsed) break;
+        g_api.scriptWait(1000);
+    }
+
+    // No marker or position native is called during the loading screen.
+    for (;;) {
         if (g_kHeld.load(std::memory_order_relaxed)) g_api.blockGameKey('K');
         if (g_lHeld.load(std::memory_order_relaxed)) g_api.blockGameKey('L');
 
         const bool reloadPressed = g_reloadRequested.exchange(false, std::memory_order_relaxed);
         if (reloadPressed && !g_reloading) {
             g_reloading = true;
-            g_visible = false;
-            g_removePending = true;
-            g_removeCursor = g_pois.size();
-            notify("Reload requested (L). Removing existing markers...");
+            beginRemove(false, true);
+            notify("Reload requested (L). Removing nearby markers before reading the POI file.");
         }
 
         const bool togglePressed = g_toggleRequested.exchange(false, std::memory_order_relaxed);
         if (togglePressed && !g_reloading) {
             g_visible = !g_visible;
             if (!g_visible) {
-                g_removePending = true;
-                g_removeCursor = g_pois.size();
-                notify("POI markers hidden (K).");
+                beginRemove(false, false);
+                notify("Nearby POI markers hidden (K).");
             } else if (!g_removePending) {
                 g_addCursor = 0;
-                notify("POI markers shown (K).");
-            } else {
-                notify("POI markers will return after current removal finishes.");
+                notify("Nearby POI markers shown (K).");
             }
         }
 
@@ -400,19 +514,50 @@ void scriptMain() {
             continue;
         }
 
+        if (g_waitingForWorld) {
+            Vector3 player{};
+            if (getPlayerPosition(player)) {
+                buildNearestSet(player);
+            } else {
+                g_api.scriptWait(500);
+                continue;
+            }
+        }
+
+        // Recompute only after the player has travelled a meaningful distance.
+        // This keeps the active marker count bounded and avoids per-frame native calls.
+        if (g_visible && g_haveLastPlayerPosition &&
+            (GetTickCount64() - g_lastRefreshMs) >= kRefreshIntervalMs) {
+            Vector3 player{};
+            if (getPlayerPosition(player)) {
+                const float dx = player.x - g_lastPlayerPosition.x;
+                const float dy = player.y - g_lastPlayerPosition.y;
+                if (dx * dx + dy * dy >= kRefreshDistanceSq) {
+                    g_pendingPlayerPosition = player;
+                    beginRemove(true, false);
+                    g_api.scriptWait(0);
+                    continue;
+                }
+                g_lastRefreshMs = GetTickCount64();
+            }
+        }
+
         if (g_visible) {
             size_t budget = kAddPerFrame;
-            while (budget-- > 0 && g_addCursor < g_pois.size()) {
-                Poi& poi = g_pois[g_addCursor++];
-                if (poi.markerId == 0) {
-                    poi.markerId = addMarker(poi);
-                    if (poi.markerId == 0) ++g_markerFailures;
+            while (budget-- > 0 && g_addCursor < g_activeIndices.size()) {
+                const size_t index = g_activeIndices[g_addCursor++];
+                if (index < g_pois.size()) {
+                    Poi& poi = g_pois[index];
+                    if (poi.markerId == 0) {
+                        poi.markerId = addMarker(poi);
+                        if (poi.markerId == 0) ++g_markerFailures;
+                    }
                 }
             }
         }
 
-        if (g_addCursor == g_pois.size() && g_markerFailures > 0) {
-            notify(std::to_string(g_markerFailures) + " markers were rejected by the game map API.");
+        if (g_addCursor >= g_activeIndices.size() && g_markerFailures > 0) {
+            notify(std::to_string(g_markerFailures) + " nearby markers were rejected by the game map API.");
             g_markerFailures = 0;
         }
         g_api.scriptWait(0);
@@ -426,15 +571,19 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(module);
         g_pluginModule = module;
         if (!resolveViceHookApi()) {
-            OutputDebugStringA("GTA6MapBlips: required VISE/ViceHook exports not found.\n");
-            return FALSE;
+            // Stay inert rather than failing DLL initialization. VISE can then
+            // report the plugin as loaded without taking the game down.
+            OutputDebugStringA("GTA6MapBlips: required VISE/ViceHook exports not found; plugin disabled.\n");
+            return TRUE;
         }
-        // VISE's ViceHook bridge documents these registrations for plugin attach.
+        g_apiResolved = true;
+        // ViceHook documents scriptRegister as loader-lock-safe; the fiber is
+        // queued and begins on the game's script tick, not inside DllMain.
         g_api.scriptRegister(module, scriptMain);
-        g_api.keyboardRegister(onKeyboard);
     } else if (reason == DLL_PROCESS_DETACH) {
-        if (g_api.keyboardUnregister) g_api.keyboardUnregister(onKeyboard);
-        if (g_api.scriptUnregister && g_pluginModule) g_api.scriptUnregister(g_pluginModule);
+        if (g_apiResolved && g_api.keyboardUnregister && g_keyboardRegistered.load(std::memory_order_acquire))
+            g_api.keyboardUnregister(onKeyboard);
+        if (g_apiResolved && g_api.scriptUnregister && g_pluginModule) g_api.scriptUnregister(g_pluginModule);
     }
     return TRUE;
 }
