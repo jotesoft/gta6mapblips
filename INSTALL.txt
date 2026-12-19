@@ -1,45 +1,34 @@
-GTA6MapBlips — VISE + ViceHook install
+GTA6MapBlips — VISE + VODKA install
 
-1. Install/enable VISE for your Vodka game folder. VISE's ViceHook compatibility
-   bridge must be present as ViceHook.dll in the VISE root, VISE\compat\, or
-   VISE\plugins\ (the VISE installer/manager normally stages this for you).
+REQUIREMENTS
+- VISE 0.9.0 Windows x64, installed into your VODKA runner.
+- Its bundled ViceHook compatibility bridge must be active.
+- GTA VI runner build 1.0.2.1 (the ViceHook map-marker API target).
 
-2. Extract this package into the VISE root, preserving folders. You should get:
-      VISE_ROOT\plugins\GTA6MapBlips.asi
-      VISE_ROOT\plugins\GTA6MapBlips\poi.txt
+INSTALL
+1. Close GTA VI and VODKA.
+2. Extract this ZIP into the VISE installation root, preserving folders.
+   Merge the included 'plugins' folder with the existing VISE 'plugins' folder.
+3. The final paths must be:
+   <VISE root>\plugins\GTA6MapBlips.asi
+   <VISE root>\plugins\GTA6MapBlips\poi.txt
+4. Start GTA VI through VODKA with VISE enabled and enter Story Mode.
+5. Wait for the startup notification. Markers are added in small batches.
 
-3. Start Vodka and launch Story Mode. Check VISE's log/diagnostics and
-   ViceHook.log for GTA6MapBlips load messages.
+HOTKEYS
+K = toggle all POI markers on/off
+L = remove and reload POI data, then restore markers
 
-4. Hotkeys:
-      K = hide/show all loaded POI markers
-      L = reload poi.txt
-   Note: VISE uses K/L for freecam look while freecam is active; avoid these plugin hotkeys during VISE freecam.
-
-5. Edit poi.txt, save it, then press L in game.
-
-Important VODKA/VISE note:
-- VISE's plugins folder is separate from Vodka's Native Mods folder. Use Vodka's
-  Mods -> VISE integration/manager to install and enable VISE.
-- Do not copy the standalone official ViceHook.dll over VISE's clean-room
-  compatibility bridge. VISE resolves the plugin's ViceHook.dll imports to its
-  own bridge before scanning plugins.
-- If VISE plugins do not load, check VISE's compatibility-layer troubleshooting
-  guide and remove/disable stale ViceHook.dll or ViceMenu.asi copies that bind
-  ahead of VISE's bridge. Leave Native Mods for its own loose-file mods.
-
-POI data note:
-The supplied poi.txt is intentionally empty except for comments. It does not
-contain GTA6MAP.IO's dataset yet. To show markers, valid GTA VI world coordinates
-must be added. Use tools/convert_pois.py only after obtaining source coordinates
-and at least three surveyed map-to-world control points for affine conversion.
-Do not paste GTA6MAP.IO screen pixel positions directly into poi.txt.
-
-Compatibility:
-- Target layer: VODKA through VISE's ViceHook compatibility bridge.
-- Target game executable build: Xbox Series GTA VI 1.0.2.1, build ID 1794606036.
-- Build: x64 .asi linked against the official ViceHook 0.19.0 SDK.
-- The plugin statically imports only ViceHook APIs present by v0.10.1. Newer
-  mapMarkerSprite/mapMarkerColour/mapMarkerScale calls are optional runtime
-  lookups and safely fall back to the basic marker styles if VISE's bridge does
-  not export them.
+NOTES
+- This build dynamically resolves the ViceHook exports already provided by
+  VISE. It does not need modsdk or a separate ViceHook SDK installed.
+- The map data is sourced from Open GTA 6 Map under CC BY 4.0; see
+  ATTRIBUTION.txt. It is not an exact gta6map.io export.
+- POIs are 2-D map positions and are loaded with Z=0 because the source has
+  no altitude field. The game marker API supports map/minimap marker points.
+- All points use the game marker API's standard style families (friendly,
+  objective, safehouse) with optional colour/scale decoration when exposed.
+- K/L are claimed while held so the game does not also receive those keys.
+- VISE freecam may also use K/L; avoid these hotkeys while freecam is active.
+- If the game reports rejected markers, check ViceHook.log / VISE log.
+- This project is community-made, for offline Story Mode only. Back up saves.

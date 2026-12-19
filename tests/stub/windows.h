@@ -3,6 +3,7 @@
 #include <cstdint>
 #define WINAPI
 #define APIENTRY
+#define __cdecl
 #define TRUE 1
 #define FALSE 0
 using BOOL = int;
@@ -18,3 +19,4 @@ inline BOOL DisableThreadLibraryCalls(HMODULE) { return TRUE; }
 inline DWORD GetModuleFileNameW(HMODULE, wchar_t*, DWORD) { return 0; }
 inline HMODULE GetModuleHandleW(const wchar_t*) { return nullptr; }
 inline FARPROC GetProcAddress(HMODULE, const char*) { return nullptr; }
+inline void OutputDebugStringA(const char*) {}

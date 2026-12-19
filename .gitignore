@@ -1,0 +1,10 @@
+/build/
+/build-data/
+/artifact/
+*.asi
+*.dll
+*.obj
+*.pdb
+*.zip
+__pycache__/
+*.pyc

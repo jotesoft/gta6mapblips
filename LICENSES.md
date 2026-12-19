@@ -1,8 +1,28 @@
-GTA6MapBlips source code: original project source.
+# Licences and attribution
 
-Build dependency (not bundled): ViceHook SDK from the official ViceHook 0.19.0
-release. The ViceHook project is MIT-licensed. VISE is MIT-licensed. Their
-runtime files are not redistributed in this source package.
+## GTA6MapBlips code
 
-No GTA VI game files, GTA6MAP.IO POI database, or other copyrighted game assets
-are included. The POI file contains comments only.
+Original project source code. No third-party code library is bundled in this
+repository. The compiled plugin resolves VISE's ViceHook compatibility exports
+at runtime and does not redistribute VISE, ViceHook, modsdk, or their SDKs.
+
+## POI data
+
+The build workflow downloads location data from Open GTA 6 Map:
+https://github.com/fbritoferreira/gta6
+
+The source project licenses its data under Creative Commons Attribution 4.0
+International (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+
+Required credit: "Map data from Open GTA 6 Map (fbritoferreira), CC BY 4.0"
+with a link to the source project. `ATTRIBUTION.txt` is included in the install
+package and the generated `poi.txt` carries the attribution in its comments.
+
+The build modifies the source data by merging locations and places, omitting
+duplicates according to the source map's documented merge rules, converting
+map-unit coordinates into GTA VI world metres, and setting the unavailable
+altitude to zero.
+
+This project does not include a direct export of GTA6MAP.IO's data. It uses the
+independently published Open GTA 6 Map dataset.

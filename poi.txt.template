@@ -1,0 +1,5 @@
+# EXAMPLE ONLY — DO NOT INSTALL THIS FILE AS THE RUNTIME DATABASE.
+# The GitHub Actions workflow downloads the Open GTA 6 Map JSON datasets and
+# creates a populated poi.txt inside the GTA6MapBlips-VISE-Vodka-Install.zip.
+# Runtime format: name|category|world_x|world_y|world_z|source_id
+# The generated POI file is licensed CC BY 4.0; see ATTRIBUTION.txt.

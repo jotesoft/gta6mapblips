@@ -1,101 +1,136 @@
-# GTA6MapBlips — VISE + ViceHook compatibility build for Vodka
+# GTA6MapBlips — VISE + Vodka, populated POI build
 
-This replaces the earlier **modsdk DLL** project. The output is a native Windows x64 **`GTA6MapBlips.asi`** plugin built against the official ViceHook SDK and intended to run through **VISE's ViceHook compatibility bridge** on Vodka.
+A Windows x64 `.asi` plugin for **GTA VI build 1.0.2.1**, intended to run in
+**VODKA with VISE**. It adds native GTA VI map/minimap blips from a populated
+POI database. It is not a desktop overlay.
+
+## What this package builds
+
+The GitHub Actions workflow does both jobs automatically:
+
+1. Downloads the public `locations.json`, `places.json` and `categories.json`
+   datasets from Open GTA 6 Map.
+2. Converts their 1024-unit map coordinates to GTA VI world metres, merges
+   named places while omitting duplicates, and writes a populated `poi.txt`.
+3. Compiles `GTA6MapBlips.asi` with a hosted Windows 2022 compiler.
+4. Packages the `.asi` together with the generated `poi.txt` in one install ZIP.
+
+**The source ZIP itself is not the install ZIP.** The root `poi.txt.template`
+is only a format example and is never copied into the runtime package. The
+install ZIP is the `GTA6MapBlips-VISE-Vodka-Install` artifact produced by
+GitHub Actions. The workflow refuses to package an empty or suspiciously small
+POI file.
+
+## Important data-source distinction
+
+This uses **Open GTA 6 Map** data, not a direct GTA6MAP.IO export. GTA6MAP.IO
+does not currently publish an equivalent downloadable public POI coordinate
+file. Open GTA 6 Map publishes coordinates and categories as plain JSON under
+CC BY 4.0. Its dataset includes collectibles, activities, services and named
+places. The included attribution file explains the source and coordinate
+conversion. This dataset will not necessarily match GTA6MAP.IO one-for-one.
+
+Source dataset files:
+
+- https://gta6.fbritoferreira.com/data/locations.json
+- https://gta6.fbritoferreira.com/data/places.json
+- https://gta6.fbritoferreira.com/data/categories.json
 
 ## Controls
 
-- **K** — hide/show loaded POI markers.
-- **L** — reload `poi.txt` (old markers are removed in batches, then the file is read again).
+- **K** — hide/show all POI markers.
+- **L** — remove existing markers, reload `poi.txt`, then restore markers.
 
-**Hotkey note:** VISE uses `K` and `L` as freecam look controls while freecam is active. This plugin claims those keys on key-down, so avoid using GTA6MapBlips hotkeys while VISE freecam is engaged.
+K and L are claimed while held so those keys do not also reach the game. ViceHook
+requires `blockGameKey` to be called every frame while the key is held; the
+plugin tracks key transitions and blocks the key from its script fibre. VISE's
+freecam may also use K/L; avoid using these hotkeys while freecam is active.
 
-The hotkeys are handled by ViceHook's keyboard handler. Game map marker creation/removal runs on the registered script fibre, because ViceHook documents map marker calls as fibre-only.
+## Build it without installing Visual Studio
 
-## Why this targets ViceHook compatibility
+The build runs on GitHub's hosted Windows 2022 runner. Your PC does not need
+Visual Studio, MSVC, CMake, modsdk, or the ViceHook development SDK.
 
-VISE documents a clean-room ViceHook compatibility layer. For ViceHook `.asi` plugins, VISE loads its `ViceHook.dll` bridge before scanning the `plugins/` directory. The bridge implements the ViceHook 0.10.1 API surface, including the 0.10.0 `mapMarkerAdd`/`mapMarkerRemove` functions. This project statically imports only that compatible API surface. Newer marker decoration functions (`mapMarkerSprite`, `mapMarkerColour`, `mapMarkerScale`) are optional `GetProcAddress` lookups, never required imports.
+1. Create a GitHub repository named `GTA6MapBlips`.
+2. Extract this source ZIP and upload **all** contents to the repository root.
+   Make sure the hidden `.github` folder is included.
+3. Open the repository's **Actions** tab. The workflow is named
+   **Build GTA6MapBlips for VISE + Vodka (populated POIs)**.
+4. Run the workflow, or let it run automatically after the first push to
+   `main`.
+5. When it finishes successfully, open the workflow run and download the
+   artifact named **GTA6MapBlips-VISE-Vodka-Install**.
+6. Inside that artifact is `GTA6MapBlips-VISE-Vodka-Install.zip`. That is the
+   install package, containing the compiled `.asi` and generated POI file.
 
-The marker API creates actual game map/minimap blips, rather than a desktop overlay. It uses the four marker styles documented as visible in GTA VI 1.0.2.1: waypoint, friendly, objective and safehouse.
-
-## Build without a local compiler
-
-The included GitHub Actions workflow builds on `windows-2022`, so you do **not** need to install Visual Studio or a 2 GB+ compiler toolchain on your PC.
-
-1. Create a GitHub repository (for example `GTA6MapBlips`).
-2. Extract this source ZIP and upload the contents of this folder to the repository root. Keep the hidden `.github` folder.
-3. Open **Actions** → **Build GTA6MapBlips for VISE + Vodka** → **Run workflow**.
-4. When it succeeds, download the `GTA6MapBlips-VISE-Install` artifact. It contains `GTA6MapBlips-VISE-Install.zip`.
-5. Extract that install ZIP into your VISE root folder, preserving its `plugins` folder layout.
-
-The workflow downloads the official ViceHook 0.19.0 release bundle on the hosted runner, checks its published SHA-256, and links against its `SDK/inc` + `SDK/lib/ViceHook.lib`. It does not bundle ViceHook or VISE runtime binaries.
+The workflow uses CMake and MSVC already present on the hosted runner. It
+resolves the ViceHook exports dynamically at runtime, so it does not download
+or link to a separate ViceHook SDK.
 
 ## Install into VISE on Vodka
 
-VISE must already be installed/enabled for the Vodka runner. Ensure VISE's clean-room `ViceHook.dll` compatibility bridge is present in one of the VISE-supported locations:
+Requirement: **VISE 0.9.0 for Windows x64 or newer**, installed/enabled for the
+VODKA runner, with its bundled ViceHook compatibility bridge active.
 
-- `<VISE_ROOT>\ViceHook.dll`
-- `<VISE_ROOT>\compat\ViceHook.dll`
-- `<VISE_ROOT>\plugins\ViceHook.dll`
+1. Close GTA VI and VODKA.
+2. Extract `GTA6MapBlips-VISE-Vodka-Install.zip` into the VISE root folder and
+   merge its `plugins` folder with the existing one.
+3. Confirm these paths exist:
 
-Copy the compiled install artifact into `<VISE_ROOT>`. The final layout is:
+   ```text
+   <VISE_ROOT>\plugins\GTA6MapBlips.asi
+   <VISE_ROOT>\plugins\GTA6MapBlips\poi.txt
+   ```
+
+4. Start GTA VI through VODKA with VISE enabled, then enter Story Mode.
+5. Wait for the plugin notification. POI markers are created in batches over
+   multiple frames to avoid a single large spike.
+
+Do not replace VISE's bundled `ViceHook.dll` with a standalone copy. This
+plugin calls the compatibility exports already present in VISE.
+
+## How coordinates are converted
+
+The source map uses a 1024-unit square. The source project's documented
+conversion is:
 
 ```text
-<VISE_ROOT>\
-  plugins\
-    GTA6MapBlips.asi
-    GTA6MapBlips\
-      poi.txt
+map_x = (world_x + 16384) / 32
+map_y = (16384 - world_y) / 32
 ```
 
-Do **not** overwrite VISE's bridge with the standalone ViceHook release DLL. VISE resolves the plugin's `ViceHook.dll` imports to its own bridge. VODKA's Native Mods folder is not the VISE `plugins/` folder; enable/manage VISE through Vodka's **Mods → VISE** integration. If VISE plugins do not load, see VISE's compatibility-layer troubleshooting notes for stale `bin\ViceHook.dll` / `bin\ViceMenu.asi` conflicts.
-
-## POI file format
-
-`poi.txt` uses UTF-8, one POI per line:
+The generator applies the inverse:
 
 ```text
-name|category|world_x|world_y|world_z|icon_name
+world_x = map_x * 32 - 16384
+world_y = 16384 - map_y * 32
 ```
 
-- `world_x`, `world_y`, `world_z` must be GTA VI world coordinates in metres.
-- `icon_name` is optional. Example icon keys include `blip_cash`, `blip_weapon_pistol`, `blip_car`, and `blip_objective`.
-- The plugin limits input to 10,000 points and creates/removes at most a small batch each frame to avoid a large one-frame spike.
-- K/L changes are applied by the game script fibre, never by trying to create/remove markers from the keyboard callback.
+The source data has 2-D positions, not altitude. The plugin writes `z = 0`;
+this does not claim to know each point's ground elevation.
 
-### Important: GTA6MAP.IO data is still a separate task
+## Marker behaviour and limitations
 
-The shipped `poi.txt` contains comments only. The map website's displayed positions are not automatically GTA VI world coordinates. They need a verified POI export and a calibrated map-pixel-to-world transform before they can be imported accurately. The converter under `tools/` supports CSV/JSON/GeoJSON world coordinates or affine conversion using a CSV of surveyed control points. It does not guess coordinates or scrape protected data.
-
-Affine control-point CSV columns:
-
-```csv
-map_x,map_y,world_x,world_y
-```
-
-Convert already-world-coordinate data:
-
-```powershell
-python tools/convert_pois.py pois.csv poi.txt --mode world
-```
-
-Convert website/map coordinates after collecting at least three non-collinear surveyed controls:
-
-```powershell
-python tools/convert_pois.py pois.csv poi.txt --mode affine --control-points control_points.csv
-```
-
-## Compatibility / limitations
-
-- Target host: VODKA running VISE.
-- Target GTA VI build: Xbox Series 1.0.2.1 / PE timestamp `1794606036`.
-- Plugin target: Windows x64 `.asi`.
-- VISE's documented ViceHook compatibility bridge guarantees the API through ViceHook 0.10.1. The plugin only statically imports functions from that range; richer sprite/colour/scale decoration is optional and may be unavailable through that bridge. When unavailable, the game's documented marker styles still create map/minimap markers.
-- VISE's own documentation confirms the bridge and loading layout, but this plugin has not yet been tested in the user's actual Vodka game session. A successful cloud build proves compilation, not in-game behavior.
+- `mapMarkerAdd` and `mapMarkerRemove` are the ViceHook native map-marker API;
+  the documented marker appears on the game's pause map and minimap.
+- The plugin groups points into the game's built-in marker styles: friendly,
+  objective and safehouse. It applies category colour and scale when the
+  running bridge exports those optional functions.
+- The map marker API reports `0` when the game refuses to create a marker.
+  The plugin counts failures and reports them. The number of simultaneous
+  markers the game accepts has not been independently established here.
+- This project has passed local C++ syntax checks and POI-converter fixture
+  tests. It has **not** been built by the user's GitHub Actions run or tested
+  inside the user's VODKA game session. A successful GitHub build confirms
+  compilation and packaging, not in-game validation.
+- Intended for offline Story Mode. Back up saves before using mods.
 
 ## References
 
-- VISE modding guide: https://github.com/letilav0/VISE/blob/main/docs/modding-guide.md
-- VISE ViceHook compatibility layer: https://github.com/letilav0/VISE/blob/main/docs/compat-layer.md
-- ViceHook plugin SDK/API: https://github.com/0x000NULL/vicehook/blob/main/sdk/inc/main.h
-- ViceHook 0.19.0 release and SDK bundle: https://projects.ethanaldrich.net/vicehook/releases/v0.19.0/
-- GTA VI map blips research: https://kerosene.gg/research/world/minimap-blips/
+- VISE v0.9.0 release (bundles ViceHook compatibility bridge 0.17.0):
+  https://github.com/letilav0/VISE/releases
+- ViceHook API reference, including map markers and key blocking:
+  https://projects.ethanaldrich.net/vicehook/api.html
+- Open GTA 6 Map dataset and coordinate conversion:
+  https://github.com/fbritoferreira/gta6
+- Open GTA 6 Map data licence: CC BY 4.0.
